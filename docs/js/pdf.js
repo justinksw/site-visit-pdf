@@ -112,7 +112,7 @@ function wrapLines(ctx, text, maxW) {
 function measureDescHeight(ctx, text, maxW) {
   if (!text || !text.trim()) return 0;
   const fontMm = 10 * 0.352778;
-  ctx.font = `${fontMm.toFixed(3)}mm sans-serif`;
+  ctx.font = `${fontMm.toFixed(3)}mm "Noto Sans TC", "PingFang HK", sans-serif`;
   const lines = wrapLines(ctx, text.trim(), maxW);
   const lineH = fontMm * 1.4;
   return Math.min(lines.length * lineH, 16);
@@ -263,7 +263,7 @@ export async function buildPdfBlob(state) {
             ctx.stroke();
             const fontMm = 6.5 * 0.352778;
             ctx.fillStyle = "#FFFFFF";
-            ctx.font = `bold ${fontMm.toFixed(3)}mm sans-serif`;
+            ctx.font = `bold ${fontMm.toFixed(3)}mm "Noto Sans TC", "PingFang HK", sans-serif`;
             ctx.textAlign = "center";
             ctx.textBaseline = "middle";
             ctx.fillText(String(row.index), cx, cy);
