@@ -138,20 +138,36 @@ function renderCellRaster(drawFn, w, h) {
   return { data: c.toDataURL("image/jpeg", 0.93), w, h };
 }
 
+function drawTextRaster(text, w, h, { align = "left", bold = false } = {}) {
+  return renderCellRaster((ctx, rw, rh) => {
+    const pt = 9.5;
+    const fontMm = pt * 0.352778;
+    ctx.fillStyle = "#141413";
+    ctx.font = `${bold ? "600 " : ""}${fontMm.toFixed(3)}mm "Noto Sans TC", "PingFang HK", sans-serif`;
+    ctx.textBaseline = "middle";
+    const y = rh / 2;
+    if (align === "right") {
+      ctx.textAlign = "right";
+      ctx.fillText(text, rw - 0.2, y);
+    } else {
+      ctx.textAlign = "left";
+      ctx.fillText(text, 0, y);
+    }
+  }, w, h);
+}
+
 function drawPageChrome(doc, state, pageNum) {
   doc.setFillColor(...PAPER);
   doc.rect(0, 0, PAGE_W, PAGE_H, "F");
 
-  const yHeader = PAD.t + 4;
-  doc.setFontSize(9.5);
-  doc.setTextColor(...INK);
-  doc.setFont("helvetica", "normal");
-  doc.text(state.dateStr, PAD.l, yHeader);
-
-  doc.setFont("helvetica", "bold");
+  const headerY = PAD.t + 1;
+  const headerH = 5.5;
+  const headerW = (contentWidth() - ROW_GAP) / 2;
+  const dateImg = drawTextRaster(state.dateStr, headerW, headerH);
+  doc.addImage(dateImg.data, "JPEG", PAD.l, headerY, headerW, headerH);
   const proj = state.projectName || " ";
-  doc.text(proj, PAGE_W - PAD.r, yHeader, { align: "right" });
-  doc.setFont("helvetica", "normal");
+  const projImg = drawTextRaster(proj, headerW, headerH, { align: "right", bold: true });
+  doc.addImage(projImg.data, "JPEG", PAD.l + headerW + ROW_GAP, headerY, headerW, headerH);
 
   const ruleY = PAD.t + headerBlockH() - 0.35;
   doc.setDrawColor(...INK);
@@ -203,6 +219,7 @@ export async function buildPdfBlob(state) {
 
   const measureCanvas = document.createElement("canvas");
   const mctx = measureCanvas.getContext("2d");
+  mctx.font = '10px "Noto Sans TC", sans-serif';
 
   const { cellW, cellH, cw } = cellMetrics();
   const halfH = halfHeight();
@@ -259,7 +276,7 @@ export async function buildPdfBlob(state) {
           const descRaster = renderCellRaster((ctx, maxW) => {
             const fontMm = 10 * 0.352778;
             ctx.fillStyle = "#141413";
-            ctx.font = `${fontMm.toFixed(3)}mm sans-serif`;
+            ctx.font = `${fontMm.toFixed(3)}mm "Noto Sans TC", "PingFang HK", sans-serif`;
             ctx.textBaseline = "top";
             const lines = wrapLines(ctx, row.description, maxW);
             const lineH = fontMm * 1.4;
@@ -276,7 +293,7 @@ export async function buildPdfBlob(state) {
         const descRaster = renderCellRaster((ctx, w, h) => {
           const fontMm = 11 * 0.352778;
           ctx.fillStyle = "#141413";
-          ctx.font = `${fontMm.toFixed(3)}mm sans-serif`;
+          ctx.font = `${fontMm.toFixed(3)}mm "Noto Sans TC", "PingFang HK", sans-serif`;
           const padL = 2 * 0.352778;
           const lines = wrapLines(ctx, row.description, w - padL * 2);
           const blockH = lines.length * fontMm * 1.45;
