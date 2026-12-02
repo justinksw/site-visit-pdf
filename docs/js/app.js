@@ -1,6 +1,6 @@
 import { buildPdfBlob, exportMode } from "./pdf.js";
 
-/** @typedef {{ file: File, url: string, description?: string, pin?: {x:number,y:number}, pinSize?: number, planZoom?: number, planOrigin?: {x:number,y:number} }} PhotoEntry */
+/** @typedef {{ file: File, url: string, description?: string, pin?: {x:number,y:number}, pinSize?: number, planZoom?: number, planOrigin?: {x:number,y:number}, planPanX?: number, planPanY?: number }} PhotoEntry */
 
 const root = document.getElementById("app");
 
@@ -258,6 +258,8 @@ function renderMark() {
   const isZoomed = zoom > 1.05;
   const pinSize = p.pinSize ?? 18;
   const origin = p.planOrigin ?? { x: 50, y: 50 };
+  const panX = p.planPanX ?? 0;
+  const panY = p.planPanY ?? 0;
   const pin = p.pin;
   const pinHtml = pin
     ? `<span class="pin" style="--x:${pin.x}%;--y:${pin.y}%;--pin-size:${pinSize}px">${idx}</span>`
@@ -275,14 +277,14 @@ function renderMark() {
     ${barHtml(`${idx}／${n}`)}
     <main class="app-main is-mark">
       <div class="mark-block">
-        <div class="walk-head">
-          <img class="photo-thumb" src="${p.url}" alt="目前相片">
+        <div class="walk-head walk-head--mark">
           <div class="walk-meta">
             <p class="walk-progress">${walkProgressLong()}</p>
             <p class="walk-instr">${instr}</p>
           </div>
         </div>
-        <div class="plan-viewport ${isZoomed ? "is-zoomed" : ""}" data-plan-viewport style="--plan-zoom:${zoom};--plan-origin-x:${origin.x}%;--plan-origin-y:${origin.y}%">
+        <img class="mark-photo" src="${p.url}" alt="目前相片">
+        <div class="plan-viewport ${isZoomed ? "is-zoomed" : ""}" data-plan-viewport style="--plan-zoom:${zoom};--plan-origin-x:${origin.x}%;--plan-origin-y:${origin.y}%;--plan-pan-x:${panX}px;--plan-pan-y:${panY}px">
           <div class="plan-fit">
             <div class="plan-fit-inner">
               <img class="plan-raster" src="${planUrl}" alt="圖則" draggable="false">
@@ -471,6 +473,8 @@ function bindScreen() {
         pinSize: 18,
         planZoom: 1,
         planOrigin: { x: 50, y: 50 },
+        planPanX: 0,
+        planPanY: 0,
       }));
       setState({ photos });
     });
@@ -497,40 +501,107 @@ function planImageRect(viewport, img) {
   return { x, y, w, h, vw: cw, vh: ch };
 }
 
+function viewportToPlanPercent(viewport, img, vx, vy) {
+  const photo = state.photos[state.photoIndex];
+  const zoom = photo.planZoom ?? 1;
+  const ox = ((photo.planOrigin?.x ?? 50) / 100) * viewport.clientWidth;
+  const oy = ((photo.planOrigin?.y ?? 50) / 100) * viewport.clientHeight;
+  const panX = photo.planPanX ?? 0;
+  const panY = photo.planPanY ?? 0;
+  const ix = ox + (vx - ox - panX) / zoom;
+  const iy = oy + (vy - oy - panY) / zoom;
+  const r = planImageRect(viewport, img);
+  if (ix < r.x || ix > r.x + r.w || iy < r.y || iy > r.y + r.h) return null;
+  return {
+    x: ((ix - r.x) / r.w) * 100,
+    y: ((iy - r.y) / r.h) * 100,
+  };
+}
+
 function bindPlanViewport(viewport) {
   const img = viewport.querySelector(".plan-raster");
   let pinching = false;
   let pinchDist = 0;
   let pinchZoom = 1;
+  let dragging = false;
+  let didDrag = false;
+  let panStart = { x: 0, y: 0 };
+  let panOrigin = { x: 0, y: 0 };
+  const dragThreshold = 8;
+
+  function patchPhoto(patch, rerender = false) {
+    const photos = state.photos.slice();
+    photos[state.photoIndex] = { ...photos[state.photoIndex], ...patch };
+    if (rerender) setState({ photos });
+    else state = { ...state, photos };
+  }
 
   function placePin(clientX, clientY) {
     const rect = viewport.getBoundingClientRect();
-    const lx = clientX - rect.left;
-    const ly = clientY - rect.top;
-    const r = planImageRect(viewport, img);
-    const inner = viewport.querySelector(".plan-fit-inner");
-    const zoom = state.photos[state.photoIndex].planZoom ?? 1;
-    const ox = (state.photos[state.photoIndex].planOrigin?.x ?? 50) / 100;
-    const oy = (state.photos[state.photoIndex].planOrigin?.y ?? 50) / 100;
-    const cx = r.vw * ox;
-    const cy = r.vh * oy;
-    const unx = cx + (lx - cx) / zoom;
-    const uny = cy + (ly - cy) / zoom;
-    if (unx < r.x || unx > r.x + r.w || uny < r.y || uny > r.y + r.h) return;
-    const x = ((unx - r.x) / r.w) * 100;
-    const y = ((uny - r.y) / r.h) * 100;
-    const photos = state.photos.slice();
-    photos[state.photoIndex] = {
-      ...photos[state.photoIndex],
-      pin: { x, y },
-    };
-    setState({ photos });
+    const vx = clientX - rect.left;
+    const vy = clientY - rect.top;
+    const pin = viewportToPlanPercent(viewport, img, vx, vy);
+    if (!pin) return;
+    patchPhoto({ pin }, true);
   }
 
-  viewport.addEventListener("click", (e) => {
+  function onPointerDown(e) {
+    if (e.pointerType === "mouse" && e.button !== 0) return;
+    const photo = state.photos[state.photoIndex];
+    const zoom = photo.planZoom ?? 1;
+    if (zoom <= 1.01) {
+      dragging = false;
+      didDrag = false;
+      return;
+    }
+    dragging = true;
+    didDrag = false;
+    panStart = { x: e.clientX, y: e.clientY };
+    panOrigin = { x: photo.planPanX ?? 0, y: photo.planPanY ?? 0 };
+    viewport.setPointerCapture(e.pointerId);
+  }
+
+  function onPointerMove(e) {
     if (pinching) return;
-    if (e.target.closest("button")) return;
+    if (!dragging) return;
+    const photo = state.photos[state.photoIndex];
+    if ((photo.planZoom ?? 1) <= 1.01) return;
+    const dx = e.clientX - panStart.x;
+    const dy = e.clientY - panStart.y;
+    if (!didDrag && Math.hypot(dx, dy) < dragThreshold) return;
+    didDrag = true;
+    patchPhoto({ planPanX: panOrigin.x + dx, planPanY: panOrigin.y + dy });
+    const inner = viewport.querySelector(".plan-fit-inner");
+    if (inner) {
+      inner.style.setProperty("--plan-pan-x", `${panOrigin.x + dx}px`);
+      inner.style.setProperty("--plan-pan-y", `${panOrigin.y + dy}px`);
+    }
+  }
+
+  function onPointerUp(e) {
+    if (dragging) {
+      dragging = false;
+      try {
+        viewport.releasePointerCapture(e.pointerId);
+      } catch {
+        /* ignore */
+      }
+      if (!didDrag) {
+        placePin(e.clientX, e.clientY);
+      } else {
+        render();
+      }
+      return;
+    }
+    if (pinching) return;
     placePin(e.clientX, e.clientY);
+  }
+
+  viewport.addEventListener("pointerdown", onPointerDown);
+  viewport.addEventListener("pointermove", onPointerMove);
+  viewport.addEventListener("pointerup", onPointerUp);
+  viewport.addEventListener("pointercancel", () => {
+    dragging = false;
   });
 
   viewport.addEventListener(
@@ -538,6 +609,7 @@ function bindPlanViewport(viewport) {
     (e) => {
       if (e.touches.length === 2) {
         pinching = true;
+        dragging = false;
         const [a, b] = e.touches;
         pinchDist = Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY);
         pinchZoom = state.photos[state.photoIndex].planZoom ?? 1;
@@ -546,12 +618,7 @@ function bindPlanViewport(viewport) {
         const my = (a.clientY + b.clientY) / 2 - rect.top;
         const ox = (mx / rect.width) * 100;
         const oy = (my / rect.height) * 100;
-        const photos = state.photos.slice();
-        photos[state.photoIndex] = {
-          ...photos[state.photoIndex],
-          planOrigin: { x: ox, y: oy },
-        };
-        state = { ...state, photos };
+        patchPhoto({ planOrigin: { x: ox, y: oy } });
       }
     },
     { passive: true },
@@ -564,10 +631,7 @@ function bindPlanViewport(viewport) {
       const [a, b] = e.touches;
       const dist = Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY);
       const next = Math.min(3, Math.max(1, pinchZoom * (dist / pinchDist)));
-      const photos = state.photos.slice();
-      photos[state.photoIndex] = { ...photos[state.photoIndex], planZoom: next };
-      state = { ...state, photos };
-      render();
+      patchPhoto({ planZoom: next }, true);
     },
     { passive: true },
   );
@@ -579,7 +643,6 @@ function bindPlanViewport(viewport) {
     },
     { passive: true },
   );
-
 }
 
 function adjustPinSize(delta) {
@@ -596,7 +659,12 @@ function adjustZoom(delta) {
   const photos = state.photos.slice();
   const cur = photos[state.photoIndex].planZoom ?? 1;
   const next = Math.min(3, Math.max(1, +(cur + delta).toFixed(2)));
-  photos[state.photoIndex] = { ...photos[state.photoIndex], planZoom: next };
+  const patch = { planZoom: next };
+  if (next <= 1) {
+    patch.planPanX = 0;
+    patch.planPanY = 0;
+  }
+  photos[state.photoIndex] = { ...photos[state.photoIndex], ...patch };
   setState({ photos });
 }
 

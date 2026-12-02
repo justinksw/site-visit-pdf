@@ -7,6 +7,7 @@ const ROW_GAP = 5;
 const BLOCK_GAP = 3;
 const PIN_MM = 5.2;
 const PAPER = [247, 246, 243];
+const PAPER_HEX = "#F7F6F3";
 const INK = [20, 20, 19];
 const INK_3 = [94, 94, 90];
 const RULE = [201, 200, 195];
@@ -111,10 +112,10 @@ function wrapLines(ctx, text, maxW) {
 
 function measureDescHeight(ctx, text, maxW) {
   if (!text || !text.trim()) return 0;
-  const fontMm = 10 * 0.352778;
-  ctx.font = `${fontMm.toFixed(3)}mm "Noto Sans TC", "PingFang HK", sans-serif`;
+  const size = ptSize(10);
+  ctx.font = `${size}px "Noto Sans TC", "PingFang HK", sans-serif`;
   const lines = wrapLines(ctx, text.trim(), maxW);
-  const lineH = fontMm * 1.4;
+  const lineH = size * 1.4;
   return Math.min(lines.length * lineH, 16);
 }
 
@@ -127,47 +128,76 @@ function rowBlockHeight(ctx, row, hasPlan, walkthrough) {
   return h;
 }
 
-function renderCellRaster(drawFn, w, h) {
-  const scale = 6;
+const RASTER_SCALE = 10;
+
+function renderCellRaster(drawFn, w, h, opts = {}) {
+  const format = opts.format ?? "jpeg";
+  const bg = opts.background;
+  const scale = opts.scale ?? RASTER_SCALE;
   const c = document.createElement("canvas");
   c.width = Math.ceil(w * scale);
   c.height = Math.ceil(h * scale);
   const ctx = c.getContext("2d");
   ctx.scale(scale, scale);
-  drawFn(ctx, w, h);
-  return { data: c.toDataURL("image/jpeg", 0.93), w, h };
+  if (bg) {
+    ctx.fillStyle = bg;
+    ctx.fillRect(0, 0, w, h);
+  }
+  drawFn(ctx, w, h, scale);
+  const mime = format === "png" ? "image/png" : "image/jpeg";
+  const data =
+    format === "png"
+      ? c.toDataURL(mime)
+      : c.toDataURL(mime, 0.93);
+  return { data, w, h, format };
 }
 
-function drawTextRaster(text, w, h, { align = "left", bold = false } = {}) {
-  return renderCellRaster((ctx, rw, rh) => {
-    const pt = 9.5;
-    const fontMm = pt * 0.352778;
-    ctx.fillStyle = "#141413";
-    ctx.font = `${bold ? "600 " : ""}${fontMm.toFixed(3)}mm "Noto Sans TC", "PingFang HK", sans-serif`;
-    ctx.textBaseline = "middle";
-    const y = rh / 2;
-    if (align === "right") {
-      ctx.textAlign = "right";
-      ctx.fillText(text, rw - 0.2, y);
-    } else {
+/** Font size in canvas user units (mm) after ctx.scale — 9.5pt ≈ 3.35mm tall. */
+function ptSize(pt) {
+  return pt * 0.352778;
+}
+
+/** Header strip: CJK on paper. Opaque background required (JPEG transparent → black bars). */
+function drawHeaderRaster(dateStr, projectName) {
+  const w = contentWidth();
+  const h = 7;
+  return renderCellRaster(
+    (ctx, rw, rh) => {
+      const size = ptSize(9.5);
+      ctx.fillStyle = "#141413";
+      ctx.textBaseline = "middle";
+      ctx.font = `${size}px "Noto Sans TC", "PingFang HK", sans-serif`;
       ctx.textAlign = "left";
-      ctx.fillText(text, 0, y);
-    }
-  }, w, h);
+      ctx.fillText(dateStr, 0, rh / 2);
+      ctx.font = `600 ${size}px "Noto Sans TC", "PingFang HK", sans-serif`;
+      ctx.textAlign = "right";
+      ctx.fillText(projectName || " ", rw, rh / 2);
+    },
+    w,
+    h,
+    { format: "jpeg", background: PAPER_HEX },
+  );
+}
+
+function drawTextStrip(drawFn, w, h) {
+  return renderCellRaster(drawFn, w, h, {
+    format: "jpeg",
+    background: PAPER_HEX,
+  });
+}
+
+function addRaster(doc, raster, x, y) {
+  const kind = raster.format === "png" ? "PNG" : "JPEG";
+  doc.addImage(raster.data, kind, x, y, raster.w, raster.h);
 }
 
 function drawPageChrome(doc, state, pageNum) {
   doc.setFillColor(...PAPER);
   doc.rect(0, 0, PAGE_W, PAGE_H, "F");
 
-  const headerY = PAD.t + 1;
-  const headerH = 5.5;
-  const headerW = (contentWidth() - ROW_GAP) / 2;
-  const dateImg = drawTextRaster(state.dateStr, headerW, headerH);
-  doc.addImage(dateImg.data, "JPEG", PAD.l, headerY, headerW, headerH);
-  const proj = state.projectName || " ";
-  const projImg = drawTextRaster(proj, headerW, headerH, { align: "right", bold: true });
-  doc.addImage(projImg.data, "JPEG", PAD.l + headerW + ROW_GAP, headerY, headerW, headerH);
+  const headerY = PAD.t + 2;
+  const headerRaster = drawHeaderRaster(state.dateStr, state.projectName);
+  addRaster(doc, headerRaster, PAD.l, headerY);
 
   const ruleY = PAD.t + headerBlockH() - 0.35;
   doc.setDrawColor(...INK);
@@ -244,7 +274,7 @@ export async function buildPdfBlob(state) {
       const photoRaster = renderCellRaster((ctx, w, h) => {
         drawCoverFit(ctx, row.photo, 0, 0, w, h, "cover");
       }, cellW, cellH);
-      doc.addImage(photoRaster.data, "JPEG", photoX, blockTop, cellW, cellH);
+      addRaster(doc, photoRaster, photoX, blockTop);
 
       if (hasPlan && planImg) {
         let pinBox = null;
@@ -261,25 +291,24 @@ export async function buildPdfBlob(state) {
             ctx.strokeStyle = "#FFFFFF";
             ctx.lineWidth = 0.45;
             ctx.stroke();
-            const fontMm = 6.5 * 0.352778;
             ctx.fillStyle = "#FFFFFF";
-            ctx.font = `bold ${fontMm.toFixed(3)}mm "Noto Sans TC", "PingFang HK", sans-serif`;
+            ctx.font = `bold ${ptSize(6.5)}px "Noto Sans TC", "PingFang HK", sans-serif`;
             ctx.textAlign = "center";
             ctx.textBaseline = "middle";
             ctx.fillText(String(row.index), cx, cy);
           }
         }, cellW, cellH);
-        doc.addImage(planRaster.data, "JPEG", planX, blockTop, cellW, cellH);
+        addRaster(doc, planRaster, planX, blockTop);
         void pinBox;
 
         if (walk && row.description) {
-          const descRaster = renderCellRaster((ctx, maxW) => {
-            const fontMm = 10 * 0.352778;
+          const descRaster = drawTextStrip((ctx, maxW) => {
+            const size = ptSize(10);
             ctx.fillStyle = "#141413";
-            ctx.font = `${fontMm.toFixed(3)}mm "Noto Sans TC", "PingFang HK", sans-serif`;
+            ctx.font = `${size}px "Noto Sans TC", "PingFang HK", sans-serif`;
             ctx.textBaseline = "top";
             const lines = wrapLines(ctx, row.description, maxW);
-            const lineH = fontMm * 1.4;
+            const lineH = size * 1.4;
             let y = 0;
             for (const line of lines) {
               if (y + lineH > 16) break;
@@ -287,23 +316,24 @@ export async function buildPdfBlob(state) {
               y += lineH;
             }
           }, cw, 16);
-          doc.addImage(descRaster.data, "JPEG", PAD.l, blockTop + cellH + BLOCK_GAP, cw, 16);
+          addRaster(doc, descRaster, PAD.l, blockTop + cellH + BLOCK_GAP);
         }
       } else if (!hasPlan && walk && row.description) {
-        const descRaster = renderCellRaster((ctx, w, h) => {
-          const fontMm = 11 * 0.352778;
+        const descRaster = drawTextStrip((ctx, w, h) => {
+          const size = ptSize(11);
           ctx.fillStyle = "#141413";
-          ctx.font = `${fontMm.toFixed(3)}mm "Noto Sans TC", "PingFang HK", sans-serif`;
-          const padL = 2 * 0.352778;
+          ctx.font = `${size}px "Noto Sans TC", "PingFang HK", sans-serif`;
+          const padL = 0.7;
           const lines = wrapLines(ctx, row.description, w - padL * 2);
-          const blockH = lines.length * fontMm * 1.45;
-          let cy = h / 2 - blockH / 2 + (fontMm * 1.45) / 2;
+          const lineStep = size * 1.45;
+          const blockH = lines.length * lineStep;
+          let cy = h / 2 - blockH / 2 + lineStep * 0.5;
           for (const line of lines) {
             ctx.fillText(line, padL, cy);
-            cy += fontMm * 1.45;
+            cy += lineStep;
           }
         }, cellW, cellH);
-        doc.addImage(descRaster.data, "JPEG", planX, blockTop, cellW, cellH);
+        addRaster(doc, descRaster, planX, blockTop);
       }
     }
   }
