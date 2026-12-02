@@ -1,0 +1,727 @@
+import { buildPdfBlob, exportMode } from "./pdf.js";
+
+/** @typedef {{ file: File, url: string, description?: string, pin?: {x:number,y:number}, pinSize?: number, planZoom?: number, planOrigin?: {x:number,y:number} }} PhotoEntry */
+
+const root = document.getElementById("app");
+
+function hkTodayString() {
+  const now = new Date();
+  const fmt = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Hong_Kong",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  });
+  const [y, m, d] = fmt.format(now).split("-");
+  return `${y}年${Number(m)}月${Number(d)}日`;
+}
+
+function escapeHtml(s) {
+  return String(s)
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;");
+}
+
+function safeFilename(name) {
+  const base = (name || "現場紀錄").replace(/[/\\?%*:|"<>]/g, "-").trim();
+  return `${base || "現場紀錄"}-紀錄.pdf`;
+}
+
+/** @type {() => object} */
+function initialState() {
+  return {
+    screen: "project",
+    projectName: "",
+    dateStr: hkTodayString(),
+    hasFloorplan: null,
+    floorplan: null,
+    photos: [],
+    walkthrough: null,
+    photoIndex: 0,
+    backTarget: "project",
+  };
+}
+
+let state = initialState();
+
+function setState(patch) {
+  state = { ...state, ...patch };
+  render();
+}
+
+function revokeUrls(prev) {
+  prev.photos?.forEach((p) => URL.revokeObjectURL(p.url));
+  if (prev.floorplan?.url) URL.revokeObjectURL(prev.floorplan.url);
+}
+
+function resetApp() {
+  revokeUrls(state);
+  state = initialState();
+  render();
+}
+
+function barHtml(step) {
+  const stepHtml = step ? `<span class="step-index">${escapeHtml(step)}</span>` : "";
+  return `
+    <header class="app-bar">
+      <span class="brand">現場紀錄<span class="preview-badge" aria-label="預覽版本">PREVIEW · 預覽</span></span>
+      <div class="bar-end">${stepHtml}</div>
+    </header>`;
+}
+
+function footerHtml(left, right) {
+  const L = left
+    ? `<button type="button" class="btn btn-secondary" data-action="${left.action}" ${left.disabled ? 'disabled aria-disabled="true"' : ""}>${left.label}</button>`
+    : "";
+  const R = right
+    ? `<button type="button" class="btn btn-primary" data-action="${right.action}" ${right.disabled ? 'disabled aria-disabled="true"' : ""}>${right.label}</button>`
+    : "";
+  return `<footer class="app-footer">${L}${R}</footer>`;
+}
+
+function renderProject() {
+  return `
+    ${barHtml("1／4")}
+    <main class="app-main">
+      <p class="kicker">開始</p>
+      <h1>為這次現場紀錄命名</h1>
+      <p class="lede">名稱會印在每頁右上。日期會自動填上今天，亦可自行更改。</p>
+      <div class="stack">
+        <div>
+          <label class="field-label" for="name">項目名稱</label>
+          <input class="field" id="name" name="name" value="${escapeHtml(state.projectName)}" autocomplete="off">
+        </div>
+        <div>
+          <label class="field-label" for="date">日期</label>
+          <input class="field" id="date" name="date" value="${escapeHtml(state.dateStr)}" autocomplete="off">
+          <p class="field-note">今日已自動填上，可更改。</p>
+        </div>
+      </div>
+      <p class="privacy">相片與圖則只留在此裝置，不會上傳。可保存的是下載的 PDF。</p>
+    </main>
+    ${footerHtml(null, { label: "下一步", action: "project-next" })}
+  `;
+}
+
+function renderFloorplanAsk() {
+  return `
+    ${barHtml("2／4")}
+    <main class="app-main">
+      <p class="kicker">圖則</p>
+      <h1>這次有圖則嗎？</h1>
+      <p class="lede">如有，之後可在圖則上標示每張相片的位置，亦可加上說明。只限一份圖則。</p>
+      <div class="choices">
+        <button type="button" class="choice" data-action="has-plan-yes">
+          <span class="choice-title">有圖則</span>
+          <span class="choice-sub">上傳一張圖則相片或掃描件。</span>
+        </button>
+        <button type="button" class="choice" data-action="has-plan-no">
+          <span class="choice-title">沒有圖則</span>
+          <span class="choice-sub">之後可為每張相片加上說明，說明會印在相片旁邊。</span>
+        </button>
+      </div>
+    </main>
+    ${footerHtml({ label: "上一步", action: "back-project" }, null)}
+  `;
+}
+
+function renderFloorplanUpload() {
+  const name = state.floorplan ? escapeHtml(state.floorplan.file.name) : "";
+  const chip = state.floorplan
+    ? `<p class="file-chip"><span>${name}</span></p>`
+    : "";
+  return `
+    ${barHtml("2／4")}
+    <main class="app-main">
+      <p class="kicker">圖則</p>
+      <h1>上傳圖則</h1>
+      <p class="lede">可拍下紙本圖則，或選取已掃描、已截圖的圖則相片。只限一份。</p>
+      <div class="drop">
+        <button type="button" class="drop-btn" data-action="pick-floorplan">
+          <span class="drop-title">選擇圖則相片</span>
+          <span class="drop-sub">相片、掃描件或截圖均可</span>
+        </button>
+      </div>
+      ${chip}
+      <p class="privacy">圖則只留在此裝置，不會上傳。</p>
+      <input class="hidden-input" type="file" accept="image/*" data-input="floorplan">
+    </main>
+    ${footerHtml(
+      { label: "上一步", action: "back-floorplan-ask" },
+      { label: "下一步", action: "floorplan-next", disabled: !state.floorplan },
+    )}
+  `;
+}
+
+function renderPhotosUpload() {
+  const n = state.photos.length;
+  const thumbs = state.photos
+    .map(
+      (p, i) =>
+        `<figure><img src="${p.url}" alt="相片 ${i + 1}"></figure>`,
+    )
+    .join("");
+  const priv = state.hasFloorplan
+    ? "相片與圖則只留在此裝置，不會上傳。可保存的是下載的 PDF。"
+    : "相片只留在此裝置。可保存的是下載的 PDF。";
+  const back = state.hasFloorplan ? "back-floorplan-upload" : "back-floorplan-ask";
+  return `
+    ${barHtml(state.hasFloorplan ? "3／4" : "2／4")}
+    <main class="app-main">
+      <p class="kicker">相片</p>
+      <h1>上傳現場相片</h1>
+      <p class="lede">可一次選多張。相片只留在此裝置，不會上傳。</p>
+      <div class="drop">
+        <button type="button" class="drop-btn" data-action="pick-photos">
+          <span class="drop-title">選擇相片</span>
+          <span class="drop-sub">可選多張</span>
+        </button>
+      </div>
+      ${n ? `<div class="thumbs">${thumbs}</div><p class="field-note">已選 ${n} 張相片。</p>` : ""}
+      <p class="privacy">${priv}</p>
+      <input class="hidden-input" type="file" accept="image/*" multiple data-input="photos">
+    </main>
+    ${footerHtml(
+      { label: "上一步", action: back },
+      { label: "下一步", action: "photos-next", disabled: n === 0 },
+    )}
+  `;
+}
+
+function renderWalkthroughAsk() {
+  const withPlan = state.hasFloorplan;
+  if (withPlan) {
+    return `
+      ${barHtml("4／4")}
+      <main class="app-main">
+        <p class="kicker">檢視相片</p>
+        <h1>要逐張檢視相片嗎？</h1>
+        <p class="lede">逐張檢視可為每張相片在圖則上標示位置，亦可加上說明。直接匯出的話，每張相片旁邊仍會印出圖則，但不標示位置，亦不會有說明。</p>
+        <div class="choices">
+          <button type="button" class="choice" data-action="walk-yes">
+            <span class="choice-title">逐張檢視</span>
+            <span class="choice-sub">標示位置，亦可加上說明。</span>
+          </button>
+          <button type="button" class="choice" data-action="walk-no">
+            <span class="choice-title">直接匯出</span>
+            <span class="choice-sub">每張相片旁邊為圖則，不標示位置。</span>
+          </button>
+        </div>
+      </main>
+      ${footerHtml({ label: "上一步", action: "back-photos" }, null)}
+    `;
+  }
+  return `
+    ${barHtml("3／4")}
+    <main class="app-main">
+      <p class="kicker">檢視相片</p>
+      <h1>要逐張檢視相片嗎？</h1>
+      <p class="lede">逐張檢視可為每張相片加上簡短說明。直接匯出的話，只印相片，右側留空。</p>
+      <div class="choices">
+        <button type="button" class="choice" data-action="walk-yes">
+          <span class="choice-title">逐張檢視</span>
+          <span class="choice-sub">為每張相片加上說明，亦可留空。</span>
+        </button>
+        <button type="button" class="choice" data-action="walk-no">
+          <span class="choice-title">直接匯出</span>
+          <span class="choice-sub">只印相片，右側留空。</span>
+        </button>
+      </div>
+    </main>
+    ${footerHtml({ label: "上一步", action: "back-photos" }, null)}
+  `;
+}
+
+function currentPhoto() {
+  return state.photos[state.photoIndex];
+}
+
+function walkProgress() {
+  const n = state.photos.length;
+  return `${state.photoIndex + 1}／${n}`;
+}
+
+function walkProgressLong() {
+  return `第 ${state.photoIndex + 1}／${state.photoIndex + 1 === state.photos.length ? state.photos.length : state.photos.length} 張`.replace(
+    /第 (\d+)／\d+ 張/,
+    () => `第 ${state.photoIndex + 1}／${state.photos.length} 張`,
+  );
+}
+
+function renderMark() {
+  const p = currentPhoto();
+  const n = state.photos.length;
+  const idx = state.photoIndex + 1;
+  const zoom = p.planZoom ?? 1;
+  const isZoomed = zoom > 1.05;
+  const pinSize = p.pinSize ?? 18;
+  const origin = p.planOrigin ?? { x: 50, y: 50 };
+  const pin = p.pin;
+  const pinHtml = pin
+    ? `<span class="pin" style="--x:${pin.x}%;--y:${pin.y}%;--pin-size:${pinSize}px">${idx}</span>`
+    : "";
+  const instr = isZoomed
+    ? "已放大圖則。可再調校標記大小。"
+    : "在圖則上標示此相片的位置。可用兩指縮放，並調整標記大小。說明可留空。";
+  const desc = escapeHtml(p.description || "");
+  const planUrl = state.floorplan.url;
+  const last = idx === n;
+  const nextLabel = last ? "完成" : "下一張";
+  const needPin = !pin;
+
+  return `
+    ${barHtml(`${idx}／${n}`)}
+    <main class="app-main is-mark">
+      <div class="mark-block">
+        <div class="walk-head">
+          <img class="photo-thumb" src="${p.url}" alt="目前相片">
+          <div class="walk-meta">
+            <p class="walk-progress">${walkProgressLong()}</p>
+            <p class="walk-instr">${instr}</p>
+          </div>
+        </div>
+        <div class="plan-viewport ${isZoomed ? "is-zoomed" : ""}" data-plan-viewport style="--plan-zoom:${zoom};--plan-origin-x:${origin.x}%;--plan-origin-y:${origin.y}%">
+          <div class="plan-fit">
+            <div class="plan-fit-inner">
+              <img class="plan-raster" src="${planUrl}" alt="圖則" draggable="false">
+              <div class="plan-pins">${pinHtml}</div>
+            </div>
+          </div>
+        </div>
+        <div class="plan-controls">
+          <div class="zoom-row">
+            <span class="zoom-hint">兩指縮放圖則，或用按鈕放大。</span>
+            <button type="button" class="ctrl-btn" data-action="zoom-out" ${zoom <= 1 ? 'disabled aria-disabled="true"' : ""}>縮小</button>
+            <button type="button" class="ctrl-btn" data-action="zoom-in" ${zoom >= 3 ? 'disabled aria-disabled="true"' : ""}>放大</button>
+          </div>
+          <div class="size-row">
+            <span class="size-label">標記大小</span>
+            <button type="button" class="ctrl-btn" data-action="pin-smaller" aria-label="縮小標記">−</button>
+            <input type="range" class="size-range" min="12" max="28" value="${pinSize}" data-action="pin-range" aria-label="標記大小">
+            <button type="button" class="ctrl-btn" data-action="pin-larger" aria-label="放大標記">+</button>
+          </div>
+        </div>
+        <div class="mark-desc">
+          <label class="field-label" for="desc">說明（可留空）</label>
+          <textarea class="field" id="desc" data-field="description" placeholder="例如：走廊近貨梯大堂">${desc}</textarea>
+        </div>
+      </div>
+    </main>
+    ${footerHtml(
+      { label: "上一張", action: "photo-prev", disabled: idx === 1 },
+      { label: nextLabel, action: "photo-next-mark", disabled: needPin },
+    )}
+  `;
+}
+
+function renderDescribe() {
+  const p = currentPhoto();
+  const n = state.photos.length;
+  const idx = state.photoIndex + 1;
+  const desc = escapeHtml(p.description || "");
+  const last = idx === n;
+  const nextLabel = last ? "完成" : "下一張";
+  return `
+    ${barHtml(`${idx}／${n}`)}
+    <main class="app-main">
+      <div class="walk-head">
+        <img class="photo-thumb" src="${p.url}" alt="目前相片">
+        <div class="walk-meta">
+          <p class="walk-progress">${walkProgressLong()}</p>
+          <p class="walk-instr">為此相片加上簡短說明，可留空。</p>
+        </div>
+      </div>
+      <img class="walk-photo" src="${p.url}" alt="目前相片">
+      <div class="mark-desc">
+        <label class="field-label" for="desc">說明（可留空）</label>
+        <textarea class="field" id="desc" data-field="description" placeholder="例如：走廊近貨梯大堂">${desc}</textarea>
+      </div>
+    </main>
+    ${footerHtml(
+      { label: "上一張", action: "photo-prev", disabled: idx === 1 },
+      { label: nextLabel, action: "photo-next-desc" },
+    )}
+  `;
+}
+
+function confirmNote() {
+  const mode = exportMode(state);
+  if (mode === "marked") return "每張旁邊為圖則及位置標記。已加上的說明會印在該行之下。";
+  if (mode === "described") return "每張旁邊為說明。未加說明的右側會留空。";
+  if (mode === "skip-plan") return "每張旁邊為圖則，不標示位置。";
+  return "只印相片，右側留空。";
+}
+
+function renderConfirm() {
+  const n = state.photos.length;
+  return `
+    ${barHtml("")}
+    <main class="app-main">
+      <p class="kicker">匯出</p>
+      <h1>準備匯出 PDF</h1>
+      <div class="summary">
+        <div class="summary-row"><span class="k">項目</span><span class="v">${escapeHtml(state.projectName)}</span></div>
+        <div class="summary-row"><span class="k">日期</span><span class="v">${escapeHtml(state.dateStr)}</span></div>
+        <div class="summary-row"><span class="k">相片</span><span class="v">${n} 張</span></div>
+        <p class="summary-note">${confirmNote()}</p>
+      </div>
+      <p class="privacy">相片與圖則只留在此裝置。可保存的是下載的 PDF。</p>
+    </main>
+    ${footerHtml({ label: "返回", action: "confirm-back" }, { label: "匯出 PDF", action: "export-pdf" })}
+  `;
+}
+
+function renderDone() {
+  return `
+    ${barHtml("")}
+    <main class="app-main">
+      <div class="done-mark" aria-hidden="true">↓</div>
+      <h1>已下載 PDF</h1>
+      <p class="lede">檔案已開始下載。相片與圖則仍只留在此裝置。</p>
+    </main>
+    ${footerHtml(null, { label: "開始新的紀錄", action: "restart" })}
+  `;
+}
+
+function render() {
+  let html = "";
+  switch (state.screen) {
+    case "project":
+      html = renderProject();
+      break;
+    case "floorplan-ask":
+      html = renderFloorplanAsk();
+      break;
+    case "floorplan-upload":
+      html = renderFloorplanUpload();
+      break;
+    case "photos":
+      html = renderPhotosUpload();
+      break;
+    case "walkthrough-ask":
+      html = renderWalkthroughAsk();
+      break;
+    case "mark":
+      html = renderMark();
+      break;
+    case "describe":
+      html = renderDescribe();
+      break;
+    case "confirm":
+      html = renderConfirm();
+      break;
+    case "done":
+      html = renderDone();
+      break;
+    default:
+      html = renderProject();
+  }
+  root.innerHTML = html;
+  bindScreen();
+}
+
+function bindScreen() {
+  root.querySelectorAll("[data-action]").forEach((el) => {
+    el.addEventListener("click", onAction);
+  });
+  const name = root.querySelector("#name");
+  const date = root.querySelector("#date");
+  if (name) {
+    name.addEventListener("input", (e) => {
+      state.projectName = e.target.value;
+    });
+  }
+  if (date) {
+    date.addEventListener("input", (e) => {
+      state.dateStr = e.target.value;
+    });
+  }
+  root.querySelectorAll("[data-field]").forEach((el) => {
+    el.addEventListener("input", (e) => {
+      const photos = state.photos.slice();
+      const p = { ...photos[state.photoIndex], [e.target.dataset.field]: e.target.value };
+      photos[state.photoIndex] = p;
+      state = { ...state, photos };
+    });
+  });
+  const plan = root.querySelector("[data-plan-viewport]");
+  if (plan) bindPlanViewport(plan);
+
+  const floorIn = root.querySelector('[data-input="floorplan"]');
+  if (floorIn) {
+    floorIn.addEventListener("change", (e) => {
+      const file = e.target.files?.[0];
+      if (!file) return;
+      if (state.floorplan?.url) URL.revokeObjectURL(state.floorplan.url);
+      setState({ floorplan: { file, url: URL.createObjectURL(file) } });
+    });
+  }
+  const photoIn = root.querySelector('[data-input="photos"]');
+  if (photoIn) {
+    photoIn.addEventListener("change", (e) => {
+      const files = [...(e.target.files || [])];
+      if (!files.length) return;
+      state.photos.forEach((p) => URL.revokeObjectURL(p.url));
+      const photos = files.map((file) => ({
+        file,
+        url: URL.createObjectURL(file),
+        description: "",
+        pinSize: 18,
+        planZoom: 1,
+        planOrigin: { x: 50, y: 50 },
+      }));
+      setState({ photos });
+    });
+  }
+}
+
+function planImageRect(viewport, img) {
+  const cw = viewport.clientWidth;
+  const ch = viewport.clientHeight;
+  const ir = img.naturalWidth / img.naturalHeight;
+  const cr = cw / ch;
+  let w, h, x, y;
+  if (ir > cr) {
+    w = cw;
+    h = cw / ir;
+    x = 0;
+    y = (ch - h) / 2;
+  } else {
+    h = ch;
+    w = h * ir;
+    x = (cw - w) / 2;
+    y = 0;
+  }
+  return { x, y, w, h, vw: cw, vh: ch };
+}
+
+function bindPlanViewport(viewport) {
+  const img = viewport.querySelector(".plan-raster");
+  let pinching = false;
+  let pinchDist = 0;
+  let pinchZoom = 1;
+
+  function placePin(clientX, clientY) {
+    const rect = viewport.getBoundingClientRect();
+    const lx = clientX - rect.left;
+    const ly = clientY - rect.top;
+    const r = planImageRect(viewport, img);
+    const inner = viewport.querySelector(".plan-fit-inner");
+    const zoom = state.photos[state.photoIndex].planZoom ?? 1;
+    const ox = (state.photos[state.photoIndex].planOrigin?.x ?? 50) / 100;
+    const oy = (state.photos[state.photoIndex].planOrigin?.y ?? 50) / 100;
+    const cx = r.vw * ox;
+    const cy = r.vh * oy;
+    const unx = cx + (lx - cx) / zoom;
+    const uny = cy + (ly - cy) / zoom;
+    if (unx < r.x || unx > r.x + r.w || uny < r.y || uny > r.y + r.h) return;
+    const x = ((unx - r.x) / r.w) * 100;
+    const y = ((uny - r.y) / r.h) * 100;
+    const photos = state.photos.slice();
+    photos[state.photoIndex] = {
+      ...photos[state.photoIndex],
+      pin: { x, y },
+    };
+    setState({ photos });
+  }
+
+  viewport.addEventListener("click", (e) => {
+    if (pinching) return;
+    if (e.target.closest("button")) return;
+    placePin(e.clientX, e.clientY);
+  });
+
+  viewport.addEventListener(
+    "touchstart",
+    (e) => {
+      if (e.touches.length === 2) {
+        pinching = true;
+        const [a, b] = e.touches;
+        pinchDist = Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY);
+        pinchZoom = state.photos[state.photoIndex].planZoom ?? 1;
+        const rect = viewport.getBoundingClientRect();
+        const mx = (a.clientX + b.clientX) / 2 - rect.left;
+        const my = (a.clientY + b.clientY) / 2 - rect.top;
+        const ox = (mx / rect.width) * 100;
+        const oy = (my / rect.height) * 100;
+        const photos = state.photos.slice();
+        photos[state.photoIndex] = {
+          ...photos[state.photoIndex],
+          planOrigin: { x: ox, y: oy },
+        };
+        state = { ...state, photos };
+      }
+    },
+    { passive: true },
+  );
+
+  viewport.addEventListener(
+    "touchmove",
+    (e) => {
+      if (e.touches.length !== 2 || !pinching) return;
+      const [a, b] = e.touches;
+      const dist = Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY);
+      const next = Math.min(3, Math.max(1, pinchZoom * (dist / pinchDist)));
+      const photos = state.photos.slice();
+      photos[state.photoIndex] = { ...photos[state.photoIndex], planZoom: next };
+      state = { ...state, photos };
+      render();
+    },
+    { passive: true },
+  );
+
+  viewport.addEventListener(
+    "touchend",
+    () => {
+      pinching = false;
+    },
+    { passive: true },
+  );
+
+}
+
+function adjustPinSize(delta) {
+  const photos = state.photos.slice();
+  const cur = photos[state.photoIndex].pinSize ?? 18;
+  photos[state.photoIndex] = {
+    ...photos[state.photoIndex],
+    pinSize: Math.min(28, Math.max(12, cur + delta)),
+  };
+  setState({ photos });
+}
+
+function adjustZoom(delta) {
+  const photos = state.photos.slice();
+  const cur = photos[state.photoIndex].planZoom ?? 1;
+  const next = Math.min(3, Math.max(1, +(cur + delta).toFixed(2)));
+  photos[state.photoIndex] = { ...photos[state.photoIndex], planZoom: next };
+  setState({ photos });
+}
+
+function onAction(e) {
+  const action = e.currentTarget.dataset.action;
+  if (!action) return;
+
+  switch (action) {
+    case "project-next": {
+      const nameEl = root.querySelector("#name");
+      const dateEl = root.querySelector("#date");
+      if (nameEl) state.projectName = nameEl.value;
+      if (dateEl) state.dateStr = dateEl.value;
+      setState({ screen: "floorplan-ask" });
+      break;
+    }
+    case "back-project":
+      setState({ screen: "project" });
+      break;
+    case "has-plan-yes":
+      setState({ hasFloorplan: true, screen: "floorplan-upload" });
+      break;
+    case "has-plan-no":
+      setState({ hasFloorplan: false, floorplan: null, screen: "photos" });
+      break;
+    case "back-floorplan-ask":
+      setState({ screen: "floorplan-ask" });
+      break;
+    case "pick-floorplan":
+      root.querySelector('[data-input="floorplan"]')?.click();
+      break;
+    case "floorplan-next":
+      setState({ screen: "photos" });
+      break;
+    case "back-floorplan-upload":
+      setState({ screen: "floorplan-upload" });
+      break;
+    case "pick-photos":
+      root.querySelector('[data-input="photos"]')?.click();
+      break;
+    case "photos-next":
+      setState({ screen: "walkthrough-ask" });
+      break;
+    case "back-photos":
+      setState({ screen: "photos" });
+      break;
+    case "walk-yes": {
+      const backTarget = state.hasFloorplan ? "mark" : "describe";
+      setState({
+        walkthrough: true,
+        photoIndex: 0,
+        screen: state.hasFloorplan ? "mark" : "describe",
+        backTarget,
+      });
+      break;
+    }
+    case "walk-no":
+      setState({ walkthrough: false, screen: "confirm", backTarget: "walkthrough-ask" });
+      break;
+    case "zoom-in":
+      adjustZoom(0.35);
+      break;
+    case "zoom-out":
+      adjustZoom(-0.35);
+      break;
+    case "pin-smaller":
+      adjustPinSize(-2);
+      break;
+    case "pin-larger":
+      adjustPinSize(2);
+      break;
+    case "pin-range": {
+      const photos = state.photos.slice();
+      photos[state.photoIndex] = {
+        ...photos[state.photoIndex],
+        pinSize: Number(e.currentTarget.value),
+      };
+      setState({ photos });
+      break;
+    }
+    case "photo-prev":
+      if (state.photoIndex > 0) {
+        setState({ photoIndex: state.photoIndex - 1 });
+      }
+      break;
+    case "photo-next-mark":
+    case "photo-next-desc": {
+      const last = state.photoIndex >= state.photos.length - 1;
+      if (last) {
+        setState({
+          screen: "confirm",
+          backTarget: state.hasFloorplan ? "mark" : "describe",
+        });
+      } else {
+        setState({ photoIndex: state.photoIndex + 1 });
+      }
+      break;
+    }
+    case "confirm-back":
+      setState({ screen: state.backTarget || "walkthrough-ask" });
+      break;
+    case "export-pdf":
+      exportPdf();
+      break;
+    case "restart":
+      resetApp();
+      break;
+    default:
+      break;
+  }
+}
+
+async function exportPdf() {
+  try {
+    const blob = await buildPdfBlob(state);
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = safeFilename(state.projectName);
+    a.click();
+    URL.revokeObjectURL(a.href);
+    setState({ screen: "done" });
+  } catch (err) {
+    console.error(err);
+    alert("匯出失敗，請再試一次。");
+  }
+}
+
+render();
