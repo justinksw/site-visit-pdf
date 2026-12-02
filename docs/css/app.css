@@ -394,6 +394,22 @@ input.size-range {
   transform-origin: var(--plan-origin-x, 50%) var(--plan-origin-y, 50%);
   will-change: transform;
 }
+.mark-photo-btn {
+  display: block;
+  width: 100%;
+  padding: 0;
+  margin: 0 0 12px;
+  border: 0;
+  background: transparent;
+  border-radius: 6px;
+  flex: none;
+  cursor: pointer;
+  text-align: left;
+}
+.mark-photo-btn:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
 .mark-photo {
   width: 100%;
   aspect-ratio: 4 / 3;
@@ -401,8 +417,57 @@ input.size-range {
   object-fit: cover;
   border-radius: 6px;
   background: var(--paper-deep);
-  margin: 0 0 12px;
+  margin: 0;
   flex: none;
+  display: block;
+  pointer-events: none;
+}
+.photo-lightbox {
+  position: fixed;
+  inset: 0;
+  z-index: 30;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  padding: max(16px, env(safe-area-inset-top))
+    max(16px, env(safe-area-inset-right))
+    max(16px, env(safe-area-inset-bottom))
+    max(16px, env(safe-area-inset-left));
+}
+.photo-lightbox__backdrop {
+  position: absolute;
+  inset: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: rgba(20, 20, 19, 0.72);
+  cursor: pointer;
+}
+.photo-lightbox__frame {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 12px;
+  max-width: min(100%, 430px);
+  width: 100%;
+  max-height: calc(100dvh - 32px);
+  pointer-events: auto;
+}
+.photo-lightbox__img {
+  width: 100%;
+  max-height: min(72dvh, calc(100dvh - 120px));
+  object-fit: contain;
+  border-radius: 6px;
+  background: var(--paper);
+  flex: 1 1 auto;
+  min-height: 0;
+}
+.photo-lightbox__close {
+  flex: none;
+  min-height: var(--tap);
 }
 .walk-head--mark {
   margin-bottom: 8px;

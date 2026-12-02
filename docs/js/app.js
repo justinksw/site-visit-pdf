@@ -41,13 +41,18 @@ function initialState() {
     walkthrough: null,
     photoIndex: 0,
     backTarget: "project",
+    photoLightboxOpen: false,
   };
 }
 
 let state = initialState();
 
 function setState(patch) {
-  state = { ...state, ...patch };
+  const next = { ...state, ...patch };
+  if (next.screen !== "mark" && next.screen !== state.screen) {
+    next.photoLightboxOpen = false;
+  }
+  state = next;
   render();
 }
 
@@ -250,6 +255,18 @@ function walkProgressLong() {
   );
 }
 
+function photoLightboxHtml(url) {
+  if (!state.photoLightboxOpen) return "";
+  return `
+    <div class="photo-lightbox" role="dialog" aria-modal="true" aria-label="查看原圖">
+      <button type="button" class="photo-lightbox__backdrop" data-action="close-photo-lightbox" aria-label="關閉"></button>
+      <div class="photo-lightbox__frame">
+        <img class="photo-lightbox__img" src="${url}" alt="目前相片原圖" decoding="async">
+        <button type="button" class="btn btn-secondary photo-lightbox__close" data-action="close-photo-lightbox">關閉</button>
+      </div>
+    </div>`;
+}
+
 function renderMark() {
   const p = currentPhoto();
   const n = state.photos.length;
@@ -283,7 +300,9 @@ function renderMark() {
             <p class="walk-instr">${instr}</p>
           </div>
         </div>
-        <img class="mark-photo" src="${p.url}" alt="目前相片">
+        <button type="button" class="mark-photo-btn" data-action="open-photo-lightbox" aria-label="查看原圖">
+          <img class="mark-photo" src="${p.url}" alt="" aria-hidden="true">
+        </button>
         <div class="plan-viewport ${isZoomed ? "is-zoomed" : ""}" data-plan-viewport style="--plan-zoom:${zoom};--plan-origin-x:${origin.x}%;--plan-origin-y:${origin.y}%;--plan-pan-x:${panX}px;--plan-pan-y:${panY}px">
           <div class="plan-fit">
             <div class="plan-fit-inner">
@@ -315,6 +334,7 @@ function renderMark() {
       { label: "上一張", action: "photo-prev", disabled: idx === 1 },
       { label: nextLabel, action: "photo-next-mark", disabled: needPin },
     )}
+    ${photoLightboxHtml(p.url)}
   `;
 }
 
@@ -424,10 +444,27 @@ function render() {
   bindScreen();
 }
 
+let lightboxKeyHandler = null;
+
 function bindScreen() {
+  if (lightboxKeyHandler) {
+    document.removeEventListener("keydown", lightboxKeyHandler);
+    lightboxKeyHandler = null;
+  }
   root.querySelectorAll("[data-action]").forEach((el) => {
     el.addEventListener("click", onAction);
   });
+  root.querySelectorAll(".photo-lightbox__frame").forEach((frame) => {
+    frame.addEventListener("click", (e) => e.stopPropagation());
+  });
+  if (state.photoLightboxOpen) {
+    lightboxKeyHandler = (e) => {
+      if (e.key === "Escape") setState({ photoLightboxOpen: false });
+    };
+    document.addEventListener("keydown", lightboxKeyHandler);
+    const closeBtn = root.querySelector(".photo-lightbox__close");
+    closeBtn?.focus();
+  }
   const name = root.querySelector("#name");
   const date = root.querySelector("#date");
   if (name) {
@@ -537,6 +574,7 @@ function bindPlanViewport(viewport) {
   }
 
   function placePin(clientX, clientY) {
+    if (state.photoLightboxOpen) return;
     const rect = viewport.getBoundingClientRect();
     const vx = clientX - rect.left;
     const vy = clientY - rect.top;
@@ -546,6 +584,7 @@ function bindPlanViewport(viewport) {
   }
 
   function onPointerDown(e) {
+    if (state.photoLightboxOpen) return;
     if (e.pointerType === "mouse" && e.button !== 0) return;
     const photo = state.photos[state.photoIndex];
     const zoom = photo.planZoom ?? 1;
@@ -579,6 +618,7 @@ function bindPlanViewport(viewport) {
   }
 
   function onPointerUp(e) {
+    if (state.photoLightboxOpen) return;
     if (dragging) {
       dragging = false;
       try {
@@ -607,6 +647,7 @@ function bindPlanViewport(viewport) {
   viewport.addEventListener(
     "touchstart",
     (e) => {
+      if (state.photoLightboxOpen) return;
       if (e.touches.length === 2) {
         pinching = true;
         dragging = false;
@@ -747,7 +788,7 @@ function onAction(e) {
     }
     case "photo-prev":
       if (state.photoIndex > 0) {
-        setState({ photoIndex: state.photoIndex - 1 });
+        setState({ photoIndex: state.photoIndex - 1, photoLightboxOpen: false });
       }
       break;
     case "photo-next-mark":
@@ -759,7 +800,7 @@ function onAction(e) {
           backTarget: state.hasFloorplan ? "mark" : "describe",
         });
       } else {
-        setState({ photoIndex: state.photoIndex + 1 });
+        setState({ photoIndex: state.photoIndex + 1, photoLightboxOpen: false });
       }
       break;
     }
@@ -771,6 +812,12 @@ function onAction(e) {
       break;
     case "restart":
       resetApp();
+      break;
+    case "open-photo-lightbox":
+      if (state.screen === "mark") setState({ photoLightboxOpen: true });
+      break;
+    case "close-photo-lightbox":
+      setState({ photoLightboxOpen: false });
       break;
     default:
       break;
