@@ -164,6 +164,11 @@
   background: var(--paper-raised);
 }
 
+/* Swipe panel hidden until mid-swipe (at rest it must not sit in document flow). */
+.swipe-action {
+  display: none;
+}
+
 /* Mid-swipe: both directions remove; this mock shows a left swipe
    revealing 移除 on the right. */
 .entry.is-swiping .swipe-action {
@@ -210,6 +215,14 @@
   font-weight: 600;
   letter-spacing: 0.04em;
   color: var(--paper-raised);
+  background: transparent;
+  border: 0;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+.undo-bar .undo-action:focus {
+  outline: 2px solid var(--paper-raised);
+  outline-offset: 2px;
 }
 
 /* Empty state: quiet, not stretched. */

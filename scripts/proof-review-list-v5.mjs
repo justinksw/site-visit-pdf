@@ -161,6 +161,50 @@ async function dragReorder(page, from = 1, toY) {
   await delay(200);
 }
 
+function assertSwipeActionHiddenAtRest(page) {
+  return page.evaluate(() => {
+    const actions = [...document.querySelectorAll(".entry:not(.is-swiping) .swipe-action")];
+    if (!actions.length) return { count: 0, allHidden: true, details: [] };
+    const details = actions.map((el) => {
+      const cs = getComputedStyle(el);
+      const r = el.getBoundingClientRect();
+      const row = el.closest(".entry")?.querySelector(".entry-row");
+      const rowR = row?.getBoundingClientRect();
+      const visibleBox = r.width > 0.5 && r.height > 0.5;
+      const intersectsRow =
+        visibleBox &&
+        rowR &&
+        !(r.right < rowR.left + 1 || r.left > rowR.right - 1 || r.bottom < rowR.top + 1 || r.top > rowR.bottom - 1);
+      return {
+        display: cs.display,
+        visibility: cs.visibility,
+        w: r.width,
+        h: r.height,
+        hidden: cs.display === "none" || !visibleBox,
+        intersectsRowContent: !!intersectsRow,
+      };
+    });
+    const allHidden = details.every((d) => d.hidden && !d.intersectsRowContent);
+    return { count: actions.length, allHidden, details };
+  });
+}
+
+function measureUndoContrast(page) {
+  return page.evaluate(() => {
+    const el = document.querySelector(".undo-action");
+    if (!el) return null;
+    const cs = getComputedStyle(el);
+    const r = el.getBoundingClientRect();
+    return {
+      color: cs.color,
+      background: cs.backgroundColor,
+      fontWeight: cs.fontWeight,
+      minH: r.height,
+      minW: r.width,
+    };
+  });
+}
+
 function measureList(page) {
   return page.evaluate(() => {
     const overflowX = document.documentElement.scrollWidth > window.innerWidth + 1;
@@ -247,17 +291,19 @@ async function main() {
       "",
     ]);
     const m390 = await measureList(page);
+    const swipeAtRest390 = await assertSwipeActionHiddenAtRest(page);
     await page.screenshot({
       path: path.join(artifacts, "review-list-default-390.png"),
     });
-    report.scenarios.default390 = m390;
+    report.scenarios.default390 = { ...m390, swipeAtRest: swipeAtRest390 };
 
     for (const w of widths) {
       if (w === 390) continue;
       await page.setViewport({ width: w, height: w === 1280 ? 900 : 844 });
       await delay(80);
       const m = await measureList(page);
-      report.scenarios[`default-${w}`] = m;
+      const swipeAtRest = await assertSwipeActionHiddenAtRest(page);
+      report.scenarios[`default-${w}`] = { ...m, swipeAtRest };
       await page.screenshot({
         path: path.join(artifacts, `review-list-default-${w}.png`),
       });
@@ -288,6 +334,8 @@ async function main() {
     /* remove + undo */
     await swipeRemoveEntry(page, 1);
     let afterRemove = await measureList(page);
+    const undoContrast = await measureUndoContrast(page);
+    report.scenarios.undoContrast390 = undoContrast;
     await page.screenshot({
       path: path.join(artifacts, "review-list-removed-390.png"),
     });
@@ -313,14 +361,16 @@ async function main() {
     await uploadPhotos(page, samplePhotos.slice(0, 4));
     await skipToList(page);
     const m = await measureList(page);
-    report.scenarios.noPlan390 = m;
+    const swipeNoPlan390 = await assertSwipeActionHiddenAtRest(page);
+    report.scenarios.noPlan390 = { ...m, swipeAtRest: swipeNoPlan390 };
     await page.screenshot({
       path: path.join(artifacts, "review-list-no-plan-390.png"),
     });
     await page.setViewport({ width: 320, height: 568 });
     await delay(80);
     const m320 = await measureList(page);
-    report.scenarios.noPlan320 = m320;
+    const swipeNoPlan320 = await assertSwipeActionHiddenAtRest(page);
+    report.scenarios.noPlan320 = { ...m320, swipeAtRest: swipeNoPlan320 };
     await page.screenshot({
       path: path.join(artifacts, "review-list-no-plan-320.png"),
     });
@@ -372,11 +422,25 @@ async function main() {
       report.cautions.push(`${k}: tap target below 44px (${minTap(v).toFixed(1)}px)`);
     }
     if (v?.overflowX) report.cautions.push(`${k}: horizontal overflow`);
+    if (v?.swipeAtRest && !v.swipeAtRest.allHidden) {
+      report.cautions.push(`${k}: swipe-action visible at rest`);
+    }
+  }
+  const uc = report.scenarios.undoContrast390;
+  if (uc) {
+    const badBg =
+      uc.background &&
+      /rgb\(255,\s*255,\s*255\)|rgb\(240,\s*240,\s*240\)/i.test(uc.background);
+    const lightText = uc.color && /rgb\(2(4[0-9]|5[0-5])/.test(uc.color);
+    if (badBg) report.cautions.push("undo-action: light button background on ink bar");
+    if (!lightText) report.cautions.push("undo-action: text not paper-raised on ink bar");
+    if (uc.minH && uc.minH < 44) report.cautions.push("undo-action height below 44px");
   }
   for (const [w, c] of Object.entries(report.cellCompare)) {
     if (!c.pass) report.cautions.push(`cell size ${w}: wΔ${c.deltaW.toFixed(1)} hΔ${c.deltaH.toFixed(1)}`);
   }
 
+  const swipeOk = (s) => !s?.swipeAtRest || s.swipeAtRest.allHidden;
   report.pass =
     report.scenarios.empty390?.exportDisabled &&
     report.scenarios.empty390?.count?.includes("沒有相片可匯出") &&
@@ -384,6 +448,10 @@ async function main() {
     !report.scenarios.noPlan390?.emptyPlanFrame &&
     !report.scenarios.default390?.descPlaceholder &&
     report.scenarios.default390?.badge?.includes("PREVIEW") &&
+    swipeOk(report.scenarios.default390) &&
+    swipeOk(report.scenarios["default-320"]) &&
+    swipeOk(report.scenarios.noPlan390) &&
+    swipeOk(report.scenarios.noPlan320) &&
     report.cautions.length === 0;
 
   fs.writeFileSync(
