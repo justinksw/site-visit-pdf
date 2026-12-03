@@ -75,7 +75,7 @@ function barHtml(step) {
   const stepHtml = step ? `<span class="step-index">${escapeHtml(step)}</span>` : "";
   return `
     <header class="app-bar">
-      <span class="brand">現場紀錄<span class="preview-badge" aria-label="預覽版本">PREVIEW · 預覽</span></span>
+      <span class="brand">現場紀錄</span>
       <div class="bar-end">${stepHtml}</div>
     </header>`;
 }
