@@ -286,6 +286,10 @@ textarea.field { min-height: 88px; resize: none; }
   touch-action: none;
   isolation: isolate;
 }
+.plan-viewport--static {
+  touch-action: auto;
+  margin: 12px 0 8px;
+}
 .plan-fit {
   position: relative;
   width: 100%;

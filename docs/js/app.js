@@ -134,6 +134,13 @@ function renderFloorplanAsk() {
 
 function renderFloorplanUpload() {
   const name = state.floorplan ? escapeHtml(state.floorplan.file.name) : "";
+  const preview = state.floorplan
+    ? `<div class="plan-viewport plan-viewport--static" aria-label="已選圖則預覽">
+        <div class="plan-fit">
+          <img class="plan-raster" src="${state.floorplan.url}" alt="已選圖則" draggable="false">
+        </div>
+      </div>`
+    : "";
   const chip = state.floorplan
     ? `<p class="file-chip"><span>${name}</span></p>`
     : "";
@@ -149,6 +156,7 @@ function renderFloorplanUpload() {
           <span class="drop-sub">相片、掃描件或截圖均可</span>
         </button>
       </div>
+      ${preview}
       ${chip}
       <p class="privacy">圖則只留在此裝置，不會上傳。</p>
       <input class="hidden-input" type="file" accept="image/*" data-input="floorplan">
