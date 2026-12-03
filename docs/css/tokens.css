@@ -1,0 +1,38 @@
+/* 現場紀錄 — v3 tokens.
+   Cleaner, cooler paper than v2’s warm beige; near-black ink for sharper type;
+   a single Prussian pin accent (not a traffic-light red). */
+:root {
+  --paper: #F5F4F1;
+  --paper-deep: #DCDBD6;
+  --paper-raised: #FAFAF8;
+  --ink: #141413;
+  --ink-2: #3D3D3A;
+  --ink-3: #5E5E5A;
+  --rule: #C9C8C3;
+  --pin: #1F3D6B;
+  --pin-ring: #FFFFFF;
+  --focus: #141413;
+  --radius: 10px;
+  --tap: 44px;
+  --space: 16px;
+  --space-lg: 24px;
+  --font-sans: "Source Han Sans TC", "Noto Sans TC", "Noto Sans CJK TC",
+    "PingFang HK", "PingFang TC", "Hiragino Sans CNS", sans-serif;
+  --font-serif: "Source Han Serif TC", "Noto Serif TC", "Noto Serif CJK TC",
+    "Songti TC", "Pmingliu", serif;
+  --font-ui: var(--font-sans);
+}
+
+* { box-sizing: border-box; }
+html, body { margin: 0; padding: 0; }
+html { background: var(--paper-deep); }
+body {
+  font-family: var(--font-ui);
+  color: var(--ink);
+  background: var(--paper-deep);
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+a { color: inherit; text-decoration: none; }
+img { display: block; max-width: 100%; }
+button, input, textarea { font: inherit; color: inherit; }

@@ -1,0 +1,181 @@
+/* A4 portrait PDF content pages — v3.
+   No cover. Header: date left, project name right. Footer: centred page number.
+   Two equal halves below the header. Each half vertically centres a row-block
+   (photo | plan-or-desc, plus an optional description under the whole row).
+   Do not pack to the top; do not stretch the block to fill the half. */
+
+@page { size: A4 portrait; margin: 0; }
+
+*, *::before, *::after { box-sizing: border-box; }
+
+html, body {
+  margin: 0;
+  padding: 0;
+  background: #cfcfc9;
+}
+body {
+  font-family: "Source Han Sans TC", "Noto Sans TC", "Noto Sans CJK TC",
+    "PingFang HK", "Songti TC", sans-serif;
+  color: #141413;
+}
+
+.page {
+  width: 210mm;
+  height: 297mm;
+  background: #F7F6F3;
+  margin: 0 auto;
+  position: relative;
+  overflow: hidden;
+  box-shadow: 0 8px 28px rgba(20, 20, 19, 0.12);
+}
+.page-inner {
+  height: 100%;
+  padding: 12mm 14mm 10mm;
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+}
+
+.page-header {
+  flex: none;
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8mm;
+  padding: 0 0 3.2mm;
+  border-bottom: 0.35mm solid #141413;
+  font-size: 9.5pt;
+  letter-spacing: 0.02em;
+  color: #141413;
+}
+.page-header .date { font-variant-numeric: tabular-nums; }
+.page-header .project {
+  font-weight: 600;
+  text-align: right;
+}
+
+.page-footer {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding-top: 3mm;
+  border-top: 0.2mm solid #C9C8C3;
+  font-size: 9pt;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.08em;
+  color: #5E5E5A;
+}
+
+.content-stack {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.half {
+  flex: 1 1 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  overflow: hidden;
+}
+
+/* The centred unit: the 50/50 4:3 row, plus optional description underneath. */
+.row-block {
+  flex: none;
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 3mm;
+}
+.row {
+  flex: none;
+  width: 100%;
+  display: flex;
+  flex-direction: row;
+  align-items: stretch;
+  gap: 5mm;
+}
+.cell {
+  flex: 1 1 0;
+  width: 0;
+  min-width: 0;
+  min-height: 0;
+  position: relative;
+}
+.cell-photo, .cell-plan {
+  aspect-ratio: 4 / 3;
+  background: #ebeae6;
+  overflow: hidden;
+}
+.cell-photo img, .cell-plan img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+.cell-plan { background: #c8c4bb; }
+.cell-plan img { object-fit: contain; object-position: center; }
+
+/* Clean empty right cell: occupies the 50% width, no placeholder, no border. */
+.cell-empty {
+  aspect-ratio: 4 / 3;
+  background: transparent;
+}
+
+.cell-desc {
+  aspect-ratio: 4 / 3;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  padding: 0; /* padding lives on the text so the 50/50 cell width stays exact */
+  background: transparent;
+}
+.cell-desc .desc-text {
+  font-size: 11pt;
+  line-height: 1.45;
+  color: #141413;
+  margin: 0;
+  padding: 0 1mm 0 2mm;
+}
+
+/* Description under a photo+plan row. Modest max-height so a long line cannot
+   collide with the other half or the footer. Sample copy is short. */
+.row-desc {
+  flex: none;
+  max-height: 16mm;
+  overflow: hidden;
+  font-size: 10pt;
+  line-height: 1.4;
+  color: #141413;
+  margin: 0;
+  padding: 0 0.5mm;
+}
+
+.plan-box {
+  position: relative;
+  width: 100%;
+  height: 100%;
+}
+.plan-box .pin {
+  position: absolute;
+  left: var(--x);
+  top: var(--y);
+  width: var(--pin-size, 5.2mm);
+  height: var(--pin-size, 5.2mm);
+  margin: calc(var(--pin-size, 5.2mm) / -2) 0 0 calc(var(--pin-size, 5.2mm) / -2);
+  border-radius: 50%;
+  background: #1F3D6B;
+  border: 0.45mm solid #FFFFFF;
+  box-shadow: 0 0 0 0.2mm rgba(31, 61, 107, 0.35);
+  color: #fff;
+  font-size: 6.5pt;
+  font-weight: 700;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}

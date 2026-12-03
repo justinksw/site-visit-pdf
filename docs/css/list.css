@@ -1,0 +1,258 @@
+/* Review list — v5. A field-tool reorder/remove list, not a gallery.
+   Rows sit from the top. Footer stays docked. No mid-page centering. */
+
+.list-head {
+  flex: none;
+  margin: 0 0 12px;
+}
+.list-count {
+  font-family: var(--font-serif);
+  font-weight: 600;
+  font-size: 18px;
+  line-height: 1.35;
+  letter-spacing: 0.01em;
+  margin: 0 0 6px;
+  word-break: keep-all;
+  line-break: strict;
+}
+@media (min-width: 390px) {
+  .list-count { font-size: 20px; }
+}
+.list-instr {
+  font-size: 14px;
+  line-height: 1.45;
+  color: var(--ink-2);
+  margin: 0;
+}
+.list-head .privacy {
+  margin: 10px 0 0;
+}
+
+.entry-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  /* Full-bleed rows: cancel app-main horizontal padding so 4:3 cells can be larger. */
+  margin-left: -20px;
+  margin-right: -20px;
+  border-top: 1px solid var(--rule);
+}
+@media (max-width: 360px) {
+  .entry-list {
+    margin-left: -16px;
+    margin-right: -16px;
+  }
+}
+
+.entry {
+  position: relative;
+  border-bottom: 1px solid var(--rule);
+  background: var(--paper);
+  overflow: hidden;
+}
+
+.entry-row {
+  display: flex;
+  flex-direction: row;
+  align-items: stretch;
+  background: var(--paper);
+  position: relative;
+  z-index: 1;
+}
+
+.entry-body {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 8px 0 8px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.pair {
+  display: flex;
+  flex-direction: row;
+  align-items: stretch;
+  gap: 6px;
+  width: 100%;
+}
+.cell {
+  flex: 1 1 0;
+  width: 0;
+  min-width: 0;
+  aspect-ratio: 4 / 3;
+  overflow: hidden;
+  background: var(--paper-deep);
+}
+.cell img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+.cell-plan {
+  background: #c8c4bb;
+  position: relative;
+}
+.cell-plan img {
+  object-fit: contain;
+  object-position: center;
+}
+
+/* No-plan: one recognisable photo filling the row, no empty 圖則 frame.
+   16:9 uses the leftover width (handle stays) so the scene is larger than a half-cell. */
+.entry.is-photo-only .pair { display: block; }
+.entry.is-photo-only .cell-photo {
+  flex: none;
+  width: 100%;
+  max-width: 100%;
+  aspect-ratio: 16 / 9;
+}
+
+.entry-desc {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.4;
+  color: var(--ink);
+  max-height: 1.4em;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.handle {
+  flex: 0 0 44px;
+  width: 44px;
+  min-width: 44px;
+  min-height: 44px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--ink-3);
+  background: transparent;
+  border: 0;
+  padding: 0;
+  align-self: stretch;
+}
+.handle svg {
+  display: block;
+  width: 18px;
+  height: 12px;
+}
+
+/* Mid-drag: lifted row and a drop gap. */
+.drop-gap {
+  /* Matches a described row (photo+plan + one-line caption) at 390. */
+  height: 163px;
+  background: var(--paper-deep);
+  border-bottom: 1px solid var(--rule);
+}
+.entry.is-dragging {
+  position: relative;
+  /* Hover over the drop slot, lifted so a band of the gap stays visible below,
+     and shifted slightly so the row reads as picked up. Cancel in-flow height
+     so following rows start immediately after the gap. */
+  top: calc(-163px - 40px);
+  margin-bottom: -163px;
+  transform: translateX(8px);
+  box-shadow: 0 10px 24px rgba(20, 20, 19, 0.22);
+  z-index: 3;
+  background: var(--paper-raised);
+  outline: 1px solid var(--rule);
+}
+.entry.is-dragging .entry-row {
+  background: var(--paper-raised);
+}
+
+/* Swipe panel hidden until mid-swipe (at rest it must not sit in document flow). */
+.swipe-action {
+  display: none;
+}
+
+/* Mid-swipe: both directions remove; this mock shows a left swipe
+   revealing 移除 on the right. */
+.entry.is-swiping .swipe-action {
+  position: absolute;
+  inset: 0 0 0 auto;
+  width: 88px;
+  background: var(--ink);
+  color: var(--paper-raised);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  z-index: 0;
+}
+.entry.is-swiping .entry-row {
+  transform: translateX(-88px);
+}
+
+/* Undo strip, above the docked footer, not a dialog. */
+.undo-bar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 44px;
+  padding: 8px 20px;
+  background: var(--ink);
+  color: var(--paper-raised);
+  font-size: 14px;
+  line-height: 1.4;
+}
+.undo-bar .undo-msg { margin: 0; }
+.undo-bar .undo-action {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  min-width: 44px;
+  padding: 0 8px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  color: var(--paper-raised);
+  background: transparent;
+  border: 0;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+.undo-bar .undo-action:focus {
+  outline: 2px solid var(--paper-raised);
+  outline-offset: 2px;
+}
+
+/* Empty state: quiet, not stretched. */
+.empty-state {
+  margin: 24px 0 0;
+}
+.empty-state p {
+  margin: 0;
+  font-size: 16px;
+  line-height: 1.5;
+  color: var(--ink-2);
+}
+
+.btn[aria-disabled="true"],
+.btn.is-disabled {
+  background: var(--paper-deep);
+  color: var(--ink-3);
+  border-color: var(--rule);
+  pointer-events: none;
+}
+
+/* Pin on a list-row 圖則: slightly smaller than the mark screen, still readable. */
+.cell-plan .plan-box {
+  position: relative;
+  width: 100%;
+  height: 100%;
+}
+.cell-plan .pin {
+  width: var(--pin-size, 16px);
+  height: var(--pin-size, 16px);
+  margin: calc(var(--pin-size, 16px) / -2) 0 0 calc(var(--pin-size, 16px) / -2);
+  font-size: calc(var(--pin-size, 16px) * 0.5);
+}
