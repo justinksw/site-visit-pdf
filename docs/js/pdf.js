@@ -128,12 +128,35 @@ function rowBlockHeight(ctx, row, hasPlan, walkthrough) {
   return h;
 }
 
-const RASTER_SCALE = 10;
+/** Raster tiers: photos compress more; floorplans stay sharp (often embedded once). */
+const RASTER_SCALE_PHOTO = 8;
+const RASTER_SCALE_PLAN = 11;
+const RASTER_SCALE_TEXT = 8;
+const RASTER_SCALE_HEADER = 10;
+const JPEG_QUALITY_PHOTO = 0.8;
+const JPEG_QUALITY_PLAN = 0.93;
+const JPEG_QUALITY_TEXT = 0.88;
+const JPEG_QUALITY_HEADER = 0.9;
+const PLAN_IMAGE_ALIAS = "floorplan-base";
+
+function computeContainFit(img, w, h) {
+  const ir = img.naturalWidth / img.naturalHeight;
+  const dr = w / h;
+  if (ir > dr) {
+    const dw = w;
+    const dh = w / ir;
+    return { x: 0, y: (h - dh) / 2, w: dw, h: dh };
+  }
+  const dh = h;
+  const dw = h * ir;
+  return { x: (w - dw) / 2, y: 0, w: dw, h: dh };
+}
 
 function renderCellRaster(drawFn, w, h, opts = {}) {
   const format = opts.format ?? "jpeg";
   const bg = opts.background;
-  const scale = opts.scale ?? RASTER_SCALE;
+  const scale = opts.scale ?? RASTER_SCALE_TEXT;
+  const quality = opts.quality ?? JPEG_QUALITY_TEXT;
   const c = document.createElement("canvas");
   c.width = Math.ceil(w * scale);
   c.height = Math.ceil(h * scale);
@@ -148,8 +171,8 @@ function renderCellRaster(drawFn, w, h, opts = {}) {
   const data =
     format === "png"
       ? c.toDataURL(mime)
-      : c.toDataURL(mime, 0.93);
-  return { data, w, h, format };
+      : c.toDataURL(mime, quality);
+  return { data, w, h, format, alias: opts.alias };
 }
 
 /** Font size in canvas user units (mm) after ctx.scale — 9.5pt ≈ 3.35mm tall. */
@@ -175,7 +198,12 @@ function drawHeaderRaster(dateStr, projectName) {
     },
     w,
     h,
-    { format: "jpeg", background: PAPER_HEX },
+    {
+      format: "jpeg",
+      background: PAPER_HEX,
+      scale: RASTER_SCALE_HEADER,
+      quality: JPEG_QUALITY_HEADER,
+    },
   );
 }
 
@@ -183,12 +211,27 @@ function drawTextStrip(drawFn, w, h) {
   return renderCellRaster(drawFn, w, h, {
     format: "jpeg",
     background: PAPER_HEX,
+    scale: RASTER_SCALE_TEXT,
+    quality: JPEG_QUALITY_TEXT,
   });
 }
 
-function addRaster(doc, raster, x, y) {
+function addRaster(doc, raster, x, y, alias) {
   const kind = raster.format === "png" ? "PNG" : "JPEG";
-  doc.addImage(raster.data, kind, x, y, raster.w, raster.h);
+  const name = alias ?? raster.alias;
+  doc.addImage(raster.data, kind, x, y, raster.w, raster.h, name);
+}
+
+function drawPinVector(doc, cx, cy, label) {
+  const r = PIN_MM / 2;
+  doc.setFillColor(31, 61, 107);
+  doc.setDrawColor(255, 255, 255);
+  doc.setLineWidth(0.45);
+  doc.circle(cx, cy, r, "FD");
+  doc.setTextColor(255, 255, 255);
+  doc.setFont("helvetica", "bold");
+  doc.setFontSize(6.5);
+  doc.text(String(label), cx, cy, { align: "center", baseline: "middle" });
 }
 
 function drawPageChrome(doc, state, pageNum) {
@@ -257,6 +300,24 @@ export async function buildPdfBlob(state) {
   const halfH = halfHeight();
   const top = stackTop();
 
+  let planBaseRaster = null;
+  let planFit = null;
+  if (hasPlan && planImg) {
+    planFit = computeContainFit(planImg, cellW, cellH);
+    planBaseRaster = renderCellRaster(
+      (ctx, w, h) => {
+        drawCoverFit(ctx, planImg, 0, 0, w, h, "contain");
+      },
+      cellW,
+      cellH,
+      {
+        scale: RASTER_SCALE_PLAN,
+        quality: JPEG_QUALITY_PLAN,
+        alias: PLAN_IMAGE_ALIAS,
+      },
+    );
+  }
+
   for (let pi = 0; pi < pages.length; pi++) {
     if (pi > 0) doc.addPage();
     drawPageChrome(doc, state, pi + 1);
@@ -273,35 +334,28 @@ export async function buildPdfBlob(state) {
       const photoX = PAD.l;
       const planX = PAD.l + cellW + ROW_GAP;
 
-      const photoRaster = renderCellRaster((ctx, w, h) => {
-        drawCoverFit(ctx, row.photo, 0, 0, w, h, "cover");
-      }, cellW, cellH);
+      const photoRaster = renderCellRaster(
+        (ctx, w, h) => {
+          drawCoverFit(ctx, row.photo, 0, 0, w, h, "cover");
+        },
+        cellW,
+        cellH,
+        {
+          scale: RASTER_SCALE_PHOTO,
+          quality: JPEG_QUALITY_PHOTO,
+        },
+      );
       addRaster(doc, photoRaster, photoX, blockTop);
 
-      if (hasPlan && planImg) {
-        let pinBox = null;
-        const planRaster = renderCellRaster((ctx, w, h) => {
-          pinBox = drawCoverFit(ctx, planImg, 0, 0, w, h, "contain");
-          if (row.pin) {
-            const cx = pinBox.x + (pinBox.w * row.pin.x) / 100;
-            const cy = pinBox.y + (pinBox.h * row.pin.y) / 100;
-            const r = PIN_MM / 2;
-            ctx.beginPath();
-            ctx.arc(cx, cy, r, 0, Math.PI * 2);
-            ctx.fillStyle = PIN;
-            ctx.fill();
-            ctx.strokeStyle = "#FFFFFF";
-            ctx.lineWidth = 0.45;
-            ctx.stroke();
-            ctx.fillStyle = "#FFFFFF";
-            ctx.font = `bold ${ptSize(6.5)}px "Noto Sans TC", "PingFang HK", sans-serif`;
-            ctx.textAlign = "center";
-            ctx.textBaseline = "middle";
-            ctx.fillText(String(row.index), cx, cy);
-          }
-        }, cellW, cellH);
-        addRaster(doc, planRaster, planX, blockTop);
-        void pinBox;
+      if (hasPlan && planImg && planBaseRaster && planFit) {
+        addRaster(doc, planBaseRaster, planX, blockTop, PLAN_IMAGE_ALIAS);
+        if (row.pin) {
+          const cx =
+            planX + planFit.x + (planFit.w * row.pin.x) / 100;
+          const cy =
+            blockTop + planFit.y + (planFit.h * row.pin.y) / 100;
+          drawPinVector(doc, cx, cy, row.index);
+        }
 
         if (walk && row.description) {
           const descRaster = drawTextStrip((ctx, maxW) => {
