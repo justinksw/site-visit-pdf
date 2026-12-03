@@ -1,4 +1,5 @@
-import { buildPdfBlob, exportMode } from "./pdf.js";
+import { buildPdfBlob } from "./pdf.js";
+import { bindExportList, HANDLE_SVG } from "./list.js";
 
 /** @typedef {{ file: File, url: string, description?: string, pin?: {x:number,y:number}, pinSize?: number, planZoom?: number, planOrigin?: {x:number,y:number}, planPanX?: number, planPanY?: number }} PhotoEntry */
 
@@ -42,6 +43,9 @@ function initialState() {
     photoIndex: 0,
     backTarget: "project",
     photoLightboxOpen: false,
+    exportQueue: [],
+    lastRemoved: null,
+    listBackTarget: "walkthrough-ask",
   };
 }
 
@@ -81,7 +85,7 @@ function footerHtml(left, right) {
     ? `<button type="button" class="btn btn-secondary" data-action="${left.action}" ${left.disabled ? 'disabled aria-disabled="true"' : ""}>${left.label}</button>`
     : "";
   const R = right
-    ? `<button type="button" class="btn btn-primary" data-action="${right.action}" ${right.disabled ? 'disabled aria-disabled="true"' : ""}>${right.label}</button>`
+    ? `<button type="button" class="btn btn-primary${right.disabled ? " is-disabled" : ""}" data-action="${right.action}" ${right.disabled ? 'disabled aria-disabled="true"' : ""}>${right.label}</button>`
     : "";
   return `<footer class="app-footer">${L}${R}</footer>`;
 }
@@ -376,30 +380,120 @@ function renderDescribe() {
   `;
 }
 
-function confirmNote() {
-  const mode = exportMode(state);
-  if (mode === "marked") return "每張旁邊為圖則及位置標記。已加上的說明會印在該行之下。";
-  if (mode === "described") return "每張旁邊為說明。未加說明的右側會留空。";
-  if (mode === "skip-plan") return "每張旁邊為圖則，不標示位置。";
-  return "只印相片，右側留空。";
+function goToList(backTarget) {
+  setState({
+    screen: "list",
+    exportQueue: [...state.photos],
+    lastRemoved: null,
+    listBackTarget: backTarget,
+    photoLightboxOpen: false,
+  });
 }
 
-function renderConfirm() {
-  const n = state.photos.length;
+function reorderExport(from, to) {
+  const q = state.exportQueue.slice();
+  if (from < 0 || from >= q.length || to < 0 || to >= q.length) return;
+  const [item] = q.splice(from, 1);
+  q.splice(to, 0, item);
+  setState({ exportQueue: q });
+}
+
+function removeExport(index) {
+  const q = state.exportQueue.slice();
+  const [item] = q.splice(index, 1);
+  setState({
+    exportQueue: q,
+    lastRemoved: q.length > 0 ? { item, index } : null,
+  });
+}
+
+function undoRemove() {
+  if (!state.lastRemoved) return;
+  const q = state.exportQueue.slice();
+  const { item, index } = state.lastRemoved;
+  q.splice(Math.min(index, q.length), 0, item);
+  setState({ exportQueue: q, lastRemoved: null });
+}
+
+function renderListEntry(p, index, hasPlan, walk, planUrl) {
+  const desc = (p.description || "").trim();
+  const descHtml = desc ? `<p class="entry-desc">${escapeHtml(desc)}</p>` : "";
+  const photoOnly = !hasPlan;
+  const entryClass = photoOnly ? "entry is-photo-only" : "entry";
+  const showPin = hasPlan && walk && p.pin;
+  const pinHtml = showPin
+    ? `<span class="pin" style="--x:${p.pin.x}%;--y:${p.pin.y}%;--pin-size:16px">${p.markerNum}</span>`
+    : "";
+  const planCell =
+    hasPlan && planUrl
+      ? `<div class="cell cell-plan">
+          <div class="plan-box">
+            <img class="plan-raster" src="${planUrl}" alt="圖則" draggable="false">
+            ${pinHtml}
+          </div>
+        </div>`
+      : "";
+  const pairInner = photoOnly
+    ? `<div class="pair"><div class="cell cell-photo"><img src="${p.url}" alt=""></div></div>`
+    : `<div class="pair">
+        <div class="cell cell-photo"><img src="${p.url}" alt=""></div>
+        ${planCell}
+      </div>`;
+  return `
+    <li class="${entryClass}" data-index="${index}">
+      <span class="swipe-action" aria-hidden="true">移除</span>
+      <div class="entry-row">
+        <div class="entry-body">
+          ${pairInner}
+          ${descHtml}
+        </div>
+        <button type="button" class="handle" aria-label="拖動以改次序">${HANDLE_SVG}</button>
+      </div>
+    </li>`;
+}
+
+function renderList() {
+  const q = state.exportQueue;
+  const empty = q.length === 0;
+  const countLine = empty
+    ? "沒有相片可匯出。"
+    : `${q.length} 張相片，此次序即 PDF 次序。`;
+  const instrLine = empty
+    ? "可返回上一步。"
+    : "上下拖動可改次序，左右滑動可移除。";
+  const hasPlan = state.hasFloorplan;
+  const walk = state.walkthrough === true;
+  const planUrl = state.floorplan?.url;
+  const entries = empty
+    ? ""
+    : `<ul class="entry-list">${q.map((p, i) => renderListEntry(p, i, hasPlan, walk, planUrl)).join("")}</ul>`;
+  const undoBar =
+    state.lastRemoved && q.length > 0
+      ? `<div class="undo-bar" role="status">
+          <p class="undo-msg">已移除。</p>
+          <button type="button" class="undo-action" data-action="list-undo">復原</button>
+        </div>`
+      : "";
+  const exportDisabled = empty;
   return `
     ${barHtml("")}
-    <main class="app-main">
-      <p class="kicker">匯出</p>
-      <h1>準備匯出 PDF</h1>
-      <div class="summary">
-        <div class="summary-row"><span class="k">項目</span><span class="v">${escapeHtml(state.projectName)}</span></div>
-        <div class="summary-row"><span class="k">日期</span><span class="v">${escapeHtml(state.dateStr)}</span></div>
-        <div class="summary-row"><span class="k">相片</span><span class="v">${n} 張</span></div>
-        <p class="summary-note">${confirmNote()}</p>
+    <main class="app-main app-main--list">
+      <div class="list-head">
+        <p class="list-count">${countLine}</p>
+        <p class="list-instr">${instrLine}</p>
+        <p class="privacy">相片與圖則只留在此裝置。可保存的是下載的 PDF。</p>
       </div>
-      <p class="privacy">相片與圖則只留在此裝置。可保存的是下載的 PDF。</p>
+      ${entries}
     </main>
-    ${footerHtml({ label: "返回", action: "confirm-back" }, { label: "匯出 PDF", action: "export-pdf" })}
+    ${undoBar}
+    ${footerHtml(
+      { label: "返回", action: "list-back" },
+      {
+        label: "匯出 PDF",
+        action: "export-pdf",
+        disabled: exportDisabled,
+      },
+    )}
   `;
 }
 
@@ -439,8 +533,8 @@ function render() {
     case "describe":
       html = renderDescribe();
       break;
-    case "confirm":
-      html = renderConfirm();
+    case "list":
+      html = renderList();
       break;
     case "done":
       html = renderDone();
@@ -496,6 +590,14 @@ function bindScreen() {
   const plan = root.querySelector("[data-plan-viewport]");
   if (plan) bindPlanViewport(plan);
 
+  const entryList = root.querySelector(".entry-list");
+  if (entryList) {
+    bindExportList(root, {
+      onReorder: reorderExport,
+      onRemove: removeExport,
+    });
+  }
+
   const floorIn = root.querySelector('[data-input="floorplan"]');
   if (floorIn) {
     floorIn.addEventListener("change", (e) => {
@@ -511,7 +613,7 @@ function bindScreen() {
       const files = [...(e.target.files || [])];
       if (!files.length) return;
       state.photos.forEach((p) => URL.revokeObjectURL(p.url));
-      const photos = files.map((file) => ({
+      const photos = files.map((file, i) => ({
         file,
         url: URL.createObjectURL(file),
         description: "",
@@ -520,6 +622,7 @@ function bindScreen() {
         planOrigin: { x: 50, y: 50 },
         planPanX: 0,
         planPanY: 0,
+        markerNum: i + 1,
       }));
       setState({ photos });
     });
@@ -771,7 +874,8 @@ function onAction(e) {
       break;
     }
     case "walk-no":
-      setState({ walkthrough: false, screen: "confirm", backTarget: "walkthrough-ask" });
+      state.walkthrough = false;
+      goToList("walkthrough-ask");
       break;
     case "zoom-in":
       adjustZoom(0.35);
@@ -803,17 +907,20 @@ function onAction(e) {
     case "photo-next-desc": {
       const last = state.photoIndex >= state.photos.length - 1;
       if (last) {
-        setState({
-          screen: "confirm",
-          backTarget: state.hasFloorplan ? "mark" : "describe",
-        });
+        goToList(state.hasFloorplan ? "mark" : "describe");
       } else {
         setState({ photoIndex: state.photoIndex + 1, photoLightboxOpen: false });
       }
       break;
     }
-    case "confirm-back":
-      setState({ screen: state.backTarget || "walkthrough-ask" });
+    case "list-back":
+      setState({
+        screen: state.listBackTarget || "walkthrough-ask",
+        lastRemoved: null,
+      });
+      break;
+    case "list-undo":
+      undoRemove();
       break;
     case "export-pdf":
       exportPdf();
@@ -833,6 +940,7 @@ function onAction(e) {
 }
 
 async function exportPdf() {
+  if (!state.exportQueue?.length && state.screen === "list") return;
   try {
     const blob = await buildPdfBlob(state);
     const a = document.createElement("a");

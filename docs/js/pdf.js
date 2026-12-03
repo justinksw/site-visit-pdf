@@ -233,15 +233,17 @@ export async function buildPdfBlob(state) {
 
   const hasPlan = state.hasFloorplan;
   const walk = state.walkthrough === true;
+  const queue =
+    state.exportQueue?.length > 0 ? state.exportQueue : state.photos;
 
-  const photoImgs = await Promise.all(state.photos.map((p) => loadImage(p.url)));
+  const photoImgs = await Promise.all(queue.map((p) => loadImage(p.url)));
   const planImg = hasPlan && state.floorplan?.url ? await loadImage(state.floorplan.url) : null;
 
-  const rows = state.photos.map((p, i) => ({
+  const rows = queue.map((p, i) => ({
     photo: photoImgs[i],
     description: (p.description || "").trim(),
     pin: walk && hasPlan ? p.pin : null,
-    index: i + 1,
+    index: p.markerNum ?? i + 1,
   }));
 
   const pages = [];
